@@ -925,6 +925,26 @@ def create_interface(
                 # The toolbox_ui_layout (e.g., a gr.Column) is automatically placed here.                
                 toolbox_ui_layout, tb_target_video_input = tb_create_video_toolbox_ui()
                 
+            with gr.Tab("LoRA Upload", id="lora_upload_tab"):
+                with gr.Row():
+                    with gr.Column(scale=2):
+                        gr.Markdown(
+                            f"Drop a LoRA file (.safetensors or .pt) below. It will be saved to: <code>{settings.get('lora_dir')}</code> and loaded immediately.")
+                        lora_file_input = gr.File(
+                            label="Drag & Drop LoRA file",
+                            file_types=[".safetensors", ".pt"],
+                            type="filepath",
+                            interactive=True
+                        )
+                        lora_upload_status = gr.Markdown(visible=True)
+
+                        # On file drop, copy to lora folder, load, and refresh dropdown choices
+                        lora_file_input.change(
+                            fn=load_lora_file_fn,
+                            inputs=[lora_file_input],
+                            outputs=[lora_selector, lora_upload_status]
+                        )
+
             with gr.Tab("Settings"):
                 with gr.Row():
                     with gr.Column():

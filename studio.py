@@ -245,14 +245,59 @@ def load_lora_file(lora_file: str | PurePath):
         return None, "No file selected"
     
     try:
+        # Helper to wait for file readiness (Windows upload lock mitigation)
+        def wait_for_file_ready(path: str, timeout_seconds: float = 60.0, poll_interval: float = 0.5) -> None:
+            import time
+            import os
+            start = time.time()
+            last_size = -1
+            stable_count = 0
+            while True:
+                try:
+                    if os.path.exists(path):
+                        size = os.path.getsize(path)
+                        # Try open to ensure not locked
+                        with open(path, 'rb') as _f:
+                            pass
+                        if size == last_size:
+                            stable_count += 1
+                        else:
+                            stable_count = 0
+                        last_size = size
+                        # Stable across two polls -> ready
+                        if stable_count >= 1:
+                            return
+                except Exception:
+                    pass
+                if time.time() - start > timeout_seconds:
+                    raise TimeoutError(f"File not ready for reading: {path}")
+                time.sleep(poll_interval)
+
         # Get the filename from the path
         lora_path = PurePath(lora_file)
         lora_name = lora_path.name
-        
-        # Copy the file to the lora directory
-        lora_dest = PurePath(lora_dir, lora_path)
+
+        # Determine destination folder from settings (fallback to default)
+        target_lora_dir = settings.get("lora_dir", default_lora_folder)
+        os.makedirs(target_lora_dir, exist_ok=True)
+
+        # Wait until upload is fully flushed and unlocked
+        wait_for_file_ready(str(lora_path))
+
+        # Copy the file to the LoRA directory
+        lora_dest = PurePath(target_lora_dir, lora_path.name)
         import shutil
-        shutil.copy(lora_file, lora_dest)
+        # Retry copy a few times in case of transient locks
+        copy_attempts = 5
+        for attempt in range(copy_attempts):
+            try:
+                shutil.copy2(str(lora_path), str(lora_dest))
+                break
+            except PermissionError:
+                if attempt == copy_attempts - 1:
+                    raise
+                import time
+                time.sleep(1.0)
         
         # Load the LoRA
         global current_generator, lora_names
@@ -262,9 +307,9 @@ def load_lora_file(lora_file: str | PurePath):
         # Unload any existing LoRAs first
         current_generator.unload_loras()
         
-        # Load the single LoRA
+        # Load the single LoRA from the configured folder
         selected_loras = [lora_path.stem]
-        current_generator.load_loras(selected_loras, lora_dir, selected_loras)
+        current_generator.load_loras(selected_loras, target_lora_dir, selected_loras)
         
         # Add to lora_names if not already there
         lora_base_name = lora_path.stem
